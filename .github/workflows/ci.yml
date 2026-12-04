@@ -1,0 +1,132 @@
+# Lab 6 – ciągła integracja pipeline'u ML z lab. 5 (folder lab5/)
+name: CI
+
+# Zadanie 1: wyzwalacze – push do main oraz każdy pull request
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  # Obraz z lab. 5 publikowany w GitHub Container Registry (ghcr.io)
+  IMAGE: ghcr.io/agvg8/ium-train
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: budowa obrazu Dockera z lab. 5 i wysłanie go do rejestru ghcr.io.
+  # Runner GitHuba nie ma lokalnego obrazu ium-train:1.0 z mojego komputera,
+  # więc obraz musi trafić do rejestru, z którego job "test-and-train" go pobierze.
+  # ---------------------------------------------------------------------------
+  build-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write            # prawo do wysłania obrazu do ghcr.io
+    steps:
+      - name: Checkout kodu
+        uses: actions/checkout@v4
+
+      # Zadanie 2: cache zależności – warstwy obrazu z bibliotekami z requirements.txt.
+      # Klucz zależy od hasha requirements.txt: dopóki plik się nie zmieni,
+      # warstwa z zainstalowanymi bibliotekami jest odtwarzana z cache, a nie instalowana od nowa.
+      - name: Cache zależności (warstwy Dockera)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: deps-${{ runner.os }}-${{ hashFiles('lab5/requirements.txt') }}
+          restore-keys: |
+            deps-${{ runner.os }}-
+
+      - name: Przygotowanie Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Logowanie do ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}   # token tworzony automatycznie przez GitHub
+
+      - name: Budowa i wysłanie obrazu
+        uses: docker/build-push-action@v6
+        with:
+          context: lab5
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      # Podmiana katalogu cache (zapobiega jego niekontrolowanemu rozrostowi)
+      - name: Aktualizacja cache
+        run: |
+          rm -rf /tmp/.buildx-cache
+          mv /tmp/.buildx-cache-new /tmp/.buildx-cache
+
+  # ---------------------------------------------------------------------------
+  # Job 2: testy i trening WEWNĄTRZ obrazu z lab. 5 (pole container).
+  # Kolejność kroków = fail fast: najpierw tani pytest, potem kosztowny trening.
+  # ---------------------------------------------------------------------------
+  test-and-train:
+    needs: build-image           # startuje dopiero po zbudowaniu obrazu
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read             # prawo do pobrania obrazu z ghcr.io
+    container:
+      image: ghcr.io/agvg8/ium-train:${{ github.sha }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    # Zadanie 3: konfiguracja projektu z lab. 5 jako zwykłe zmienne (jawne, nie są tajne)
+    env:
+      DATA_PATH: data/wine.csv
+      TARGET_COLUMN: target
+      TEST_SIZE: "0.2"
+      RANDOM_SEED: "42"
+      MODEL_TYPE: logistic_regression
+      MAX_ITER: "1000"
+      C: "1.0"
+      N_ESTIMATORS: "100"
+      MODEL_PATH: models/model.pkl
+      RESULTS_PATH: results/wyniki.txt
+
+    defaults:
+      run:
+        working-directory: lab5
+
+    steps:
+      - name: Checkout kodu
+        uses: actions/checkout@v4
+
+      - name: Środowisko joba
+        run: |
+          python --version
+          python -c "import sklearn, pandas; print('scikit-learn', sklearn.__version__, '| pandas', pandas.__version__)"
+
+      # Najpierw testy – jeśli któryś nie przejdzie, kolejne kroki się nie wykonają
+      - name: Testy jednostkowe (pytest)
+        run: python -m pytest -v
+
+      # Zadanie 3: sekret z ustawień repozytorium jako zmienna środowiskowa
+      - name: Trening i ewaluacja modelu
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: |
+          if [ -n "$API_KEY" ]; then echo "API_KEY dostępny: $API_KEY (GitHub maskuje wartość w logach)"; else echo "Brak sekretu API_KEY"; exit 1; fi
+          mkdir -p data models results   # w świeżym checkoucie tych katalogów nie ma (są w .gitignore)
+          python src/data_prep.py
+          python src/train.py
+          python src/evaluate.py
+
+      # Zadanie 2: model jako artefakt przebiegu (do pobrania z zakładki Actions)
+      - name: Zapis modelu jako artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: model
+          path: |
+            lab5/models/model.pkl
+            lab5/results/wyniki.txt
+          if-no-files-found: error
