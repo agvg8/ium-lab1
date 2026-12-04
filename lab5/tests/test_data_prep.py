@@ -24,7 +24,7 @@ def sample_df():
 def test_split_returns_four_parts(sample_df):
     result = split_data(sample_df, test_size=0.2, seed=42, target=TARGET)
     assert isinstance(result, (tuple, list))
-    assert len(result) == 5
+    assert len(result) == 4
 
 
 def test_split_test_size_proportion(sample_df):
