@@ -1,0 +1,27 @@
+﻿# rodowiska wirtualne (w kadym folderze)
+.venv/
+venv/
+
+# pliki tymczasowe Pythona
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ustawienia IDE
+.idea/
+
+# lokalna konfiguracja (do repo trafia tylko .env.example)
+.env
+.env.train
+
+# dane, modele i wyniki nie trafiaj do repo
+data/*
+!data/.gitkeep
+models/*
+!models/.gitkeep
+dane/
+lab5/data/
+lab5/models/
+lab5/results/
+lab4/app/.venv/
