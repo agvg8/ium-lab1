@@ -6,7 +6,7 @@ trenuje go na zbiorze treningowym i zapisuje do models/ w formacie .joblib.
 Uruchomienie: python src/train.py
 """
 
-import  time
+import time
 
 import joblib
 from sklearn.ensemble import RandomForestClassifier
